@@ -1,0 +1,206 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Maze Escape</title>
+<meta name="claude:search" content="MAZE ESCAPE is a 3D fantasy labyrinth adventure game for phones. Drag a small bearded dwarf with a lantern through large procedural dark mazes, find the hidden key, push cracked walls to open secret passages, dodge spike traps and unlock the golden exit gate. 100+ levels, auto-save, achievements, dungeon crawler feel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--gold:#e6c36a;--ink:#f3e9d2;--panel:rgba(14,11,8,.84);--line:rgba(230,195,106,.38);color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#05060b;color:var(--ink);font-family:Georgia,'Times New Roman',serif;touch-action:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.bar{position:fixed;left:0;right:0;padding:8px 10px;pointer-events:none;z-index:2;display:flex;flex-direction:column;gap:6px;font-size:15px}
+#top{top:0;padding-top:calc(8px + env(safe-area-inset-top,0px));background:linear-gradient(#000d,#0000)}
+#bot{bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(#0000,#000e)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.b{pointer-events:auto;background:var(--panel);border:1px solid var(--line);color:var(--ink);font:inherit;padding:8px 12px;min-height:40px;border-radius:10px}
+.b:active{background:#3a2d12}
+#title{letter-spacing:.18em;color:var(--gold);font-size:16px}
+#obj{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px;justify-content:center;text-align:center}
+#mm{position:fixed;right:10px;top:calc(86px + env(safe-area-inset-top,0px));height:104px;width:auto;border:1px solid var(--line);background:#000a;image-rendering:pixelated;z-index:2;pointer-events:none;border-radius:6px}
+#ring{position:fixed;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #e6c36acc;border-radius:50%;pointer-events:none;display:none;z-index:2}
+#flash{position:fixed;inset:0;background:#c00;opacity:0;pointer-events:none;transition:opacity .35s;z-index:3}
+#toast{position:fixed;left:50%;top:38%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--gold);padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .3s;z-index:4;pointer-events:none;text-align:center;max-width:86%}
+#ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#03040ad6;z-index:5;padding:16px}
+.card{width:100%;max-width:350px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;text-align:center;max-height:100%;overflow:auto}
+.card h1{margin:0 0 6px;color:var(--gold);letter-spacing:.16em;font-size:24px}
+.card p{margin:8px 0;font-size:14px;line-height:1.4;opacity:.9}
+.card .b{width:100%;margin-top:8px}.card .go{background:linear-gradient(#b8892b,#7a5516);color:#fff;font-weight:bold;font-size:17px}
+.two{display:flex;gap:8px}.two .b{margin-top:8px}.sm{font-size:12px;opacity:.8;text-align:left}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="bar" id="top"><div class="row"><b id="title">MAZE ESCAPE</b><span id="lv"></span><button class="b" id="pb">⏸</button></div>
+<div class="row"><span id="hp"></span><span id="ks"></span><span id="tm"></span><span id="gd"></span></div></div>
+<canvas id="mm"></canvas>
+<div class="bar" id="bot"><div class="row" id="obj"></div><div class="row"><span id="mv"></span><button class="b" id="rb">↺ Restart</button><button class="b" id="hb"></button></div></div>
+<div id="ring"></div><div id="flash"></div><div id="toast"></div><div id="ov"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=2,WH=1.9,R=.4,SPD=4.6,$=id=>document.getElementById(id),DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
+let save=(()=>{try{const s=JSON.parse(localStorage.getItem('mazeEscape1'));if(s&&s.v===1)return s}catch(e){}return{v:1,level:1,max:1,gold:0,chests:0,salt:1+Math.floor(Math.random()*9e5),ach:{},secrets:0,sound:true,music:false,challenge:false}})();
+const persist=()=>{try{localStorage.setItem('mazeEscape1',JSON.stringify(save))}catch(e){}};
+const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const tier=L=>L<=10?'Easy':L<=25?'Medium':L<=50?'Hard':L<=75?'Very Hard':'Extreme';
+const ACH={first:['First Steps','Complete level 1'],key:['Key Finder','Find a hidden key'],sec:['Secret Seeker','Open 5 secret passages'],gold:['Treasure Hunter','Open 10 chests'],safe:['Untouched','Finish a level without damage'],fast:['Swift Dwarf','Earn 3 stars'],l10:['Deep Delver','Reach level 10'],l25:['Labyrinth Master','Reach level 25']};
+function award(id){if(!save.ach[id]){save.ach[id]=1;persist();toast('🏆 '+ACH[id][0])}}
+let tt;function toast(s){const t=$('toast');t.textContent=s;t.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>t.style.opacity=0,2400)}
+/* audio */
+let ac;function au(){if(!ac)try{ac=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}if(ac&&ac.state=='suspended')ac.resume();return ac}
+function tone(f,d,ty='sine',v=.12,w=0){if(!save.sound)return;const a=au();if(!a)return;const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+w;o.type=ty;o.frequency.value=f;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d)}
+setInterval(()=>{if(save.music&&S&&!S.paused){const n=[220,261.6,293.7,349.2,392,440,523.3];tone(n[Math.random()*7|0],3,'sine',.035);if(Math.random()<.3)tone(110,4,'sine',.04)}},2200);
+/* maze generation */
+function params(L){const k=Math.min(L,100),cw=11+Math.floor(k*.36),ch=13+Math.floor(k*.46);return{cw,ch,spikes:L<2?0:Math.min(70,Math.floor(k*.8)),chests:Math.min(8,2+Math.floor(k/8)),secrets:Math.min(22,3+Math.floor(k/5)),loops:Math.floor(cw*ch*(L<=10?.09:L<=25?.07:L<=50?.055:.04)),rad:L<=10?16:L<=25?13.5:L<=50?11.5:L<=75?9.5:8}}
+function gen(L){
+ const P=params(L),rnd=rng(L*9973+save.salt),{cw,ch}=P,tw=2*cw+1,th=2*ch+1,g=new Uint8Array(tw*th).fill(1),ti=(x,y)=>y*tw+x,ri=n=>Math.floor(rnd()*n);
+ const seen=new Uint8Array(cw*ch),st=[[0,0]];seen[0]=1;g[ti(1,1)]=0;
+ while(st.length){const[x,y]=st[st.length-1],n=DIRS.filter(([a,b])=>{const u=x+a,v=y+b;return u>=0&&v>=0&&u<cw&&v<ch&&!seen[v*cw+u]});
+  if(!n.length){st.pop();continue}const[a,b]=n[ri(n.length)],u=x+a,v=y+b;seen[v*cw+u]=1;g[ti(2*u+1,2*v+1)]=0;g[ti(2*x+1+a,2*y+1+b)]=0;st.push([u,v])}
+ for(let i=0;i<P.loops;i++){const x=ri(cw),y=ri(ch),[a,b]=DIRS[ri(4)],u=x+a,v=y+b;if(u>=0&&v>=0&&u<cw&&v<ch)g[ti(2*x+1+a,2*y+1+b)]=0}
+ const nb=(x,y)=>DIRS.filter(([a,b])=>{const u=x+a,v=y+b;return u>=0&&v>=0&&u<cw&&v<ch&&g[ti(2*x+1+a,2*y+1+b)]!==1}).map(([a,b])=>[x+a,y+b,a,b]);
+ const bfs=(sx,sy)=>{const d=new Int32Array(cw*ch).fill(-1),q=[[sx,sy]];d[sy*cw+sx]=0;for(let i=0;i<q.length;i++){const[x,y]=q[i];for(const[u,v]of nb(x,y))if(d[v*cw+u]<0){d[v*cw+u]=d[y*cw+x]+1;q.push([u,v])}}return d};
+ const d0=bfs(0,0);let best=-1,ex=0,ey=0;
+ for(let y=0;y<ch;y++)for(let x=0;x<cw;x++)if((x==0||y==0||x==cw-1||y==ch-1)&&d0[y*cw+x]>best){best=d0[y*cw+x];ex=x;ey=y}
+ const gate=ex==cw-1?[tw-1,2*ey+1]:ey==ch-1?[2*ex+1,th-1]:ex==0?[0,2*ey+1]:[2*ex+1,0];g[ti(gate[0],gate[1])]=3;
+ const ends=[];for(let y=0;y<ch;y++)for(let x=0;x<cw;x++)if(nb(x,y).length==1&&!(x==0&&y==0)&&!(x==ex&&y==ey))ends.push([x,y]);
+ const maxd=Math.max(...d0),far=ends.filter(([x,y])=>d0[y*cw+x]>=maxd*.45),pool=far.length?far:ends,kc=pool[ri(pool.length)];
+ const rest=ends.filter(e=>e!==kc),chests=[];for(let i=0;i<P.chests&&rest.length;i++)chests.push(rest.splice(ri(rest.length),1)[0]);
+ const seal=([x,y])=>{const n=nb(x,y)[0];g[ti(2*x+1+n[2],2*y+1+n[3])]=2};
+ if(L>=3)seal(kc);if(L>=2)chests.forEach(c=>{if(rnd()<.55)seal(c)});
+ for(let m=0,t=0;m<P.secrets&&t++<500;){const x=ri(cw),y=ri(ch),[a,b]=DIRS[ri(4)],u=x+a,v=y+b;if(u>=0&&v>=0&&u<cw&&v<ch&&g[ti(2*x+1+a,2*y+1+b)]===1){g[ti(2*x+1+a,2*y+1+b)]=2;m++}}
+ const bad=new Set([kc,...chests].map(c=>c[0]+','+c[1]));bad.add('0,0');bad.add(ex+','+ey);const spikes=[];
+ for(let t=0;spikes.length<P.spikes&&t<3000;t++){const x=ri(cw),y=ri(ch);if(bad.has(x+','+y)||d0[y*cw+x]<4)continue;bad.add(x+','+y);spikes.push({x:(2*x+1)*T,z:(2*y+1)*T,ph:rnd()*2.4})}
+ const dk=bfs(kc[0],kc[1]),par=Math.round((d0[kc[1]*cw+kc[0]]+dk[ey*cw+ex])*.87*3.2+30);
+ return{P,tw,th,g,gate,par,rnd,key:{x:(2*kc[0]+1)*T,z:(2*kc[1]+1)*T},chests:chests.map(c=>({x:(2*c[0]+1)*T,z:(2*c[1]+1)*T,open:false})),spikes}}
+/* three.js */
+const R3=new THREE.WebGLRenderer({canvas:$('c'),antialias:false,powerPreference:'high-performance'});R3.setPixelRatio(Math.min(devicePixelRatio,1.75));
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(62,1,.5,90),amb=new THREE.AmbientLight(0x7a86b8,.5),lamp=new THREE.PointLight(0xffb066,1.7,16,1.2);scene.add(amb);
+const tl=[0,1,2].map(()=>{const l=new THREE.PointLight(0xff8833,1.1,7,1.5);scene.add(l);return l});
+function rs(){R3.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',rs);rs();
+function mk(k){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d'),w=k=='floor';x.fillStyle=w?'#3b342b':k=='secret'?'#6c6a5c':'#7b786d';x.fillRect(0,0,128,128);
+ for(let i=0;i<700;i++){x.fillStyle=Math.random()<.5?'rgba(0,0,0,.09)':'rgba(255,255,255,.06)';x.fillRect(Math.random()*128,Math.random()*128,2+Math.random()*4,2+Math.random()*3)}
+ x.strokeStyle='rgba(0,0,0,.55)';x.lineWidth=3;const rows=w?2:4,h=128/rows;
+ for(let r=0;r<rows;r++){x.beginPath();x.moveTo(0,r*h);x.lineTo(128,r*h);x.stroke();for(let q=0;q<2;q++){const bx=(q*64+(r%2)*32)%128;x.beginPath();x.moveTo(bx,r*h);x.lineTo(bx,(r+1)*h);x.stroke()}}
+ if(!w)for(let i=0;i<6;i++){x.fillStyle=`rgba(${60+Math.random()*30|0},${110+Math.random()*40|0},50,.45)`;x.beginPath();x.arc(Math.random()*128,100+Math.random()*28,6+Math.random()*10,0,7);x.fill()}
+ if(k=='secret'){x.strokeStyle='rgba(20,15,10,.9)';x.lineWidth=2;x.beginPath();x.moveTo(40,0);x.lineTo(52,30);x.lineTo(44,60);x.lineTo(62,90);x.lineTo(56,128);x.stroke();x.fillStyle='rgba(70,140,60,.5)';x.fillRect(48,64,22,10)}
+ const t=new THREE.CanvasTexture(c);t.anisotropy=2;return t}
+const L3=THREE.MeshLambertMaterial,ftex=mk('floor');ftex.wrapS=ftex.wrapT=THREE.RepeatWrapping;
+const mWall=new L3({map:mk('wall')}),mSec=new L3({map:mk('secret')}),mFloor=new L3({map:ftex}),mGate=new L3({color:0xb8892b,emissive:0x2a1c00}),mGold=new L3({color:0xffd24a,emissive:0x664400});
+const mat=(c,e)=>new L3({color:c,emissive:e||0});
+function box(w,h,d,m,x,y,z,p){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);p.add(o);return o}
+function ball(r,m,x,y,z,p,sx=1,sy=1,sz=1){const o=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);p.add(o);return o}
+/* dwarf */
+const D=new THREE.Group();D.rotation.order='YXZ';const brown=mat(0x8a5a2b),dark=mat(0x3b2512),skin=mat(0xe2aa80),beard=mat(0xb0662a);
+const leg=x=>{const p=new THREE.Group();p.position.set(x,.36,0);box(.17,.3,.19,mat(0x6b4423),0,-.14,0,p);box(.21,.12,.28,dark,0,-.3,.04,p);D.add(p);return p},legL=leg(-.11),legR=leg(.11);
+box(.5,.4,.34,brown,0,.58,0,D);box(.52,.07,.36,dark,0,.41,0,D);box(.09,.07,.02,mGold,0,.41,.19,D);
+const head=new THREE.Group();head.position.y=.98;D.add(head);ball(.22,skin,0,0,0,head);ball(.05,skin,0,-.02,.21,head);ball(.03,mat(0x111111),-.08,.05,.19,head);ball(.03,mat(0x111111),.08,.05,.19,head);
+ball(.2,beard,0,-.17,.1,head,1,1.5,.8);ball(.1,beard,0,-.07,.2,head,1.8,.5,.6);
+const hat=new THREE.Mesh(new THREE.ConeGeometry(.24,.26,10),mat(0x5a3a1a));hat.position.y=.27;head.add(hat);const brim=new THREE.Mesh(new THREE.CylinderGeometry(.29,.29,.04,12),mat(0x4a2e14));brim.position.y=.13;head.add(brim);
+box(.38,.42,.2,mat(0x5c3b1c),0,.6,-.27,D);const roll=new THREE.Mesh(new THREE.CylinderGeometry(.08,.08,.42,8),mat(0x9a7b4f));roll.rotation.z=Math.PI/2;roll.position.set(0,.88,-.27);D.add(roll);
+const arm=x=>{const p=new THREE.Group();p.position.set(x,.76,0);box(.12,.34,.12,brown,0,-.15,0,p);ball(.07,skin,0,-.34,0,p);D.add(p);return p},armL=arm(-.31),armR=arm(.31);
+box(.13,.15,.13,mat(0xffd27a,0xffaa30),0,-.47,.12,armR);box(.15,.03,.15,dark,0,-.38,.12,armR);
+lamp.position.set(0,1.3,.35);D.add(lamp);
+const sh=new THREE.Mesh(new THREE.CircleGeometry(.5,14),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.5,depthWrite:false}));sh.rotation.x=-Math.PI/2;sh.position.y=.03;D.add(sh);scene.add(D);
+/* level build */
+let G,S={paused:true,done:false,spd:0},lv,secMap,secMesh,gateM,keyM,spkM,torches=[],curL=1,sel=1,canResume=false,hintText='',mem=document.createElement('canvas');const mmc=$('mm').getContext('2d'),dm=new THREE.Object3D(),tmp=new THREE.Vector3(),camT={x:0,z:0};
+function inst(geo,m,n,f){const o=new THREE.InstancedMesh(geo,m,n||1);o.count=n;for(let i=0;i<n;i++){f(dm,i);dm.updateMatrix();o.setMatrixAt(i,dm.matrix)}lv.add(o);return o}
+function build(L){
+ if(lv){scene.remove(lv);lv.traverse(o=>o.geometry&&o.geometry.dispose())}
+ lv=new THREE.Group();scene.add(lv);G=gen(L);curL=L;const{tw,th,g,P}=G;
+ scene.background=new THREE.Color(0x05060b);scene.fog=new THREE.Fog(0x05060b,15,15+P.rad*1.5);amb.intensity=Math.max(.2,.55-Math.min(L,100)*.0035);lamp.distance=P.rad;
+ ftex.repeat.set(tw,th);const fl=new THREE.Mesh(new THREE.PlaneGeometry(tw*T,th*T),mFloor);fl.rotation.x=-Math.PI/2;fl.position.set((tw-1)*T/2,0,(th-1)*T/2);lv.add(fl);
+ const walls=[],secs=[];secMap=new Map();
+ for(let j=0;j<th;j++)for(let i=0;i<tw;i++){const v=g[j*tw+i];if(v!=1&&v!=2)continue;let o=false;for(let b=-1;b<=1&&!o;b++)for(let a=-1;a<=1;a++){const x=i+a,y=j+b;if(x>=0&&y>=0&&x<tw&&y<th&&g[y*tw+x]!==1&&g[y*tw+x]!==2){o=true;break}}
+  if(v==2){secMap.set(j*tw+i,secs.length);secs.push([i,j])}else if(o)walls.push([i,j])}
+ const bg=new THREE.BoxGeometry(T,WH,T),at=(a)=>(d,i)=>{d.position.set(a[i][0]*T,WH/2,a[i][1]*T);d.scale.set(1,1,1)};
+ inst(bg,mWall,walls.length,at(walls));secMesh=inst(bg,mSec,secs.length,at(secs));
+ gateM=box(G.gate[1]==0||G.gate[1]==th-1?T:T*.5,WH*.95,G.gate[1]==0||G.gate[1]==th-1?T*.5:T,mGate,G.gate[0]*T,WH*.475,G.gate[1]*T,lv);
+ torches=[];const tw2=[];for(const[i,j]of walls){if(G.rnd()>.035)continue;for(const[a,b]of DIRS)if(g[(j+b)*tw+i+a]===0&&i+a>=0&&j+b>=0){tw2.push([i*T+a*(T/2+.07),j*T+b*(T/2+.07)]);break}}
+ torches=tw2;inst(new THREE.SphereGeometry(.13,6,6),new THREE.MeshBasicMaterial({color:0xffa238}),tw2.length,(d,i)=>{d.position.set(tw2[i][0],1.2,tw2[i][1]);d.scale.set(1,1.3,1)});
+ const pl=[];for(let n=0;n<P.cw*P.ch/9;n++){const x=Math.floor(G.rnd()*P.cw),y=Math.floor(G.rnd()*P.ch);pl.push([(2*x+1)*T+(G.rnd()-.5)*1.5,(2*y+1)*T+(G.rnd()-.5)*1.5,.6+G.rnd()*.8])}
+ inst(new THREE.IcosahedronGeometry(.22,0),new L3({color:0x3f7a3a}),pl.length,(d,i)=>{d.position.set(pl[i][0],.18*pl[i][2],pl[i][1]);d.scale.set(pl[i][2],pl[i][2],pl[i][2])});
+ keyM=new THREE.Group();const kt=new THREE.Mesh(new THREE.TorusGeometry(.16,.05,6,12),mGold);kt.position.y=.25;keyM.add(kt);box(.07,.4,.07,mGold,0,-.05,0,keyM);box(.18,.06,.06,mGold,.08,-.2,0,keyM);keyM.position.set(G.key.x,.7,G.key.z);lv.add(keyM);
+ for(const c of G.chests){const p=new THREE.Group();box(.8,.4,.55,mat(0x6b4423),0,.2,0,p);box(.84,.06,.59,mGold,0,.2,0,p);const lid=new THREE.Group();lid.position.set(0,.4,-.27);box(.8,.2,.55,mat(0x7b5230),0,.1,.27,lid);p.add(lid);p.position.set(c.x,0,c.z);lv.add(p);c.lid=lid;c.mesh=p}
+ const sp=G.spikes;spkM=inst(new THREE.ConeGeometry(.09,.7,5),new L3({color:0x9a9aa3}),sp.length*3,(d,i)=>{d.position.set(0,0,0)});
+ mem.width=mm.width=tw;mem.height=mm.height=th;mem.getContext('2d').clearRect(0,0,tw,th);
+ S={paused:true,done:false,px:T,pz:T,tx:-1,ty:-1,face:0,tf:0,spd:0,ph:0,key:false,hp:3,moves:0,time:0,inv:0,hints:3,hintT:0,sh:0,hs:-1,msgT:0,dmg:false,L};camT.x=T;camT.z=T;lastTorch=0;reveal();hud()}
+const mm=$('mm');
+/* movement + collision */
+const inp={on:false,x:0,y:0};
+function solid(i,j){if(i<0||j<0||i>=G.tw||j>=G.th)return true;const v=G.g[j*G.tw+i];return v===1||v===2||(v===3&&!S.key)}
+function resolve(x,z){for(let it=0;it<3;it++){const cx=Math.round(x/T),cz=Math.round(z/T);
+ for(let j=cz-1;j<=cz+1;j++)for(let i=cx-1;i<=cx+1;i++){if(!solid(i,j))continue;const qx=Math.max(i*T-T/2,Math.min(x,i*T+T/2)),qz=Math.max(j*T-T/2,Math.min(z,j*T+T/2)),ax=x-qx,az=z-qz,d2=ax*ax+az*az;
+  if(d2<R*R){const d=Math.sqrt(d2);if(d>1e-6){x=qx+ax/d*R;z=qz+az/d*R}else{x+=(i*T<x?1:-1)*.2}}
+  if(d2<(R+.05)**2&&G.g[j*G.tw+i]===2)S.hit=j*G.tw+i}}return[x,z]}
+const clamp=(v,m)=>Math.max(-m,Math.min(m,v));
+function update(dt){
+ S.time+=dt;if(S.inv>0)S.inv-=dt;if(S.hintT>0)S.hintT-=dt;if(S.msgT>0)S.msgT-=dt;
+ let dx=0,dz=0,mag=0;
+ if(inp.on){tmp.set(S.px,.6,S.pz).project(cam);const ax=inp.x-(tmp.x+1)/2*innerWidth,ay=inp.y-(1-tmp.y)/2*innerHeight,d=Math.hypot(ax,ay);if(d>16){mag=Math.min(1,(d-16)/70);dx=ax/d;dz=ay/d}}
+ let mx=dx*SPD*mag*dt,mz=dz*SPD*mag*dt;
+ if(mag>0){const ax=Math.abs(dx),az=Math.abs(dz),as=SPD*dt*.7;
+  if(ax>az*2.5){const off=(2*Math.floor(S.pz/(2*T))+1)*T-S.pz;if(Math.abs(off)<T*.45)mz+=clamp(off,as)}
+  else if(az>ax*2.5){const off=(2*Math.floor(S.px/(2*T))+1)*T-S.px;if(Math.abs(off)<T*.45)mx+=clamp(off,as)}}
+ S.hit=-1;const[nx,nz]=resolve(S.px+mx,S.pz+mz),ex=nx-S.px,ez=nz-S.pz,sp=Math.hypot(ex,ez)/dt;S.px=nx;S.pz=nz;S.spd+=(sp-S.spd)*Math.min(1,dt*10);
+ if(sp>.5)S.tf=Math.atan2(ex,ez);
+ if(S.spd>1.5&&(S.step=(S.step||0)+dt)>.3){S.step=0;tone(80+Math.random()*30,.07,'triangle',.05)}
+ if(S.hit>=0&&mag>.2){if(S.hs!==S.hit){S.hs=S.hit;S.sh=0}S.sh+=dt;if(S.sh>.6)openSecret(S.hit)}else{S.sh=0;S.hs=-1}
+ const tx=Math.round(S.px/T),ty=Math.round(S.pz/T);if(tx!==S.tx||ty!==S.ty){S.tx=tx;S.ty=ty;S.moves++;reveal()}
+ if(!S.key&&Math.hypot(S.px-G.key.x,S.pz-G.key.z)<.9){S.key=true;keyM.visible=false;tone(660,.2,'triangle',.18);tone(990,.4,'triangle',.18,.15);toast('🗝 You found the key! Reach the golden gate.');award('key')}
+ for(const c of G.chests)if(!c.open&&Math.hypot(S.px-c.x,S.pz-c.z)<1){c.open=true;c.lid.rotation.x=-1.2;save.gold+=25;save.chests++;persist();tone(520,.15,'square',.1);tone(780,.25,'square',.1,.12);toast('🪙 Treasure! +25');if(save.chests>=10)award('gold')}
+ G.spikes.forEach(s=>{const u=(S.time+s.ph)%2.4;if(u>1.5&&u<2.3&&S.inv<=0&&Math.hypot(S.px-s.x,S.pz-s.z)<.75)hurt()});
+ const gd=Math.hypot(S.px-G.gate[0]*T,S.pz-G.gate[1]*T);
+ if(gd<T*.7&&S.key)win();else if(!S.key&&gd<R+T/2+.2&&S.msgT<=0){S.msgT=3;toast('🔒 The gate is locked. Find the key!');tone(110,.2,'square',.08)}
+ if(save.challenge&&S.time>G.par*1.6)end('⏳ Time\'s up!','The labyrinth swallowed the clock.')
+ hud()}
+function openSecret(idx){G.g[idx]=0;const i=secMap.get(idx);dm.position.set(0,-9,0);dm.scale.set(0,0,0);dm.updateMatrix();secMesh.setMatrixAt(i,dm.matrix);secMesh.instanceMatrix.needsUpdate=true;S.sh=0;S.hs=-1;
+ tone(70,.5,'sawtooth',.12);tone(55,.6,'sawtooth',.1,.1);toast('🧱 A secret passage opens!');save.secrets++;persist();if(save.secrets>=5)award('sec')}
+function hurt(){S.hp--;S.inv=1.5;S.dmg=true;tone(140,.25,'sawtooth',.18);const f=$('flash');f.style.opacity=.5;setTimeout(()=>f.style.opacity=0,120);if(S.hp<=0)end('💀 You collapsed','The traps got the better of you.')}
+function reveal(){const m=mem.getContext('2d');for(let j=S.ty-4;j<=S.ty+4;j++)for(let i=S.tx-4;i<=S.tx+4;i++){if(i<0||j<0||i>=G.tw||j>=G.th||(i-S.tx)**2+(j-S.ty)**2>17)continue;const v=G.g[j*G.tw+i];m.fillStyle=v==3?'#e6c36a':v==0?'#3a2d1f':'#7d7a6e';m.fillRect(i,j,1,1)}
+ mmc.clearRect(0,0,G.tw,G.th);mmc.drawImage(mem,0,0);mmc.fillStyle='#5cf';mmc.fillRect(S.tx-1,S.ty-1,3,3)}
+/* animation */
+let lastTorch=0;
+function anim(dt,t){
+ const mv=Math.min(1,S.spd/SPD);S.ph+=dt*S.spd*2.6;const s=Math.sin(S.ph);
+ legL.rotation.x=s*.9*mv;legR.rotation.x=-s*.9*mv;armL.rotation.x=-s*.8*mv;armR.rotation.x=s*.6*mv+(1-mv)*Math.sin(t*2)*.05;
+ D.position.set(S.px,Math.abs(s)*.06*mv+(1-mv)*Math.sin(t*2)*.012,S.pz);
+ let df=S.tf-S.face;df=Math.atan2(Math.sin(df),Math.cos(df));S.face+=df*Math.min(1,dt*11);D.rotation.y=S.face;D.rotation.z=-df*.2*mv;D.rotation.x=.08*mv;head.rotation.z=Math.sin(t*1.3)*.05*(1-mv);
+ D.visible=S.inv<=0||Math.floor(t*14)%2==0;lamp.intensity=1.6+Math.sin(t*9)*.08+Math.sin(t*23)*.05;
+ camT.x+=(S.px-camT.x)*Math.min(1,dt*6);camT.z+=(S.pz-camT.z)*Math.min(1,dt*6);cam.position.set(camT.x,16,camT.z+7);cam.lookAt(camT.x,0,camT.z-.5);
+ keyM.rotation.y=t*2;keyM.position.y=.7+Math.sin(t*2)*.08;
+ const sp=G.spikes;for(let i=0;i<sp.length;i++){const u=(t*0+S.time+sp[i].ph)%2.4,h=u>1.5&&u<2.3?1:u>1.2&&u<=1.5?.35:.05;for(let k=0;k<3;k++){dm.position.set(sp[i].x+Math.cos(k*2.1)*.3,.35*h,sp[i].z+Math.sin(k*2.1)*.3);dm.scale.set(1,h,1);dm.updateMatrix();spkM.setMatrixAt(i*3+k,dm.matrix)}}spkM.instanceMatrix.needsUpdate=true;
+ const gy=S.key?-WH*.5:WH*.475;gateM.position.y+=(gy-gateM.position.y)*Math.min(1,dt*2);
+ if(t-lastTorch>.25){lastTorch=t;const c=torches.map(q=>[Math.hypot(q[0]-S.px,q[1]-S.pz),q]).sort((a,b)=>a[0]-b[0]).slice(0,3);tl.forEach((l,i)=>{if(c[i]){l.position.set(c[i][1][0],1.3,c[i][1][1]);l.visible=true}else l.visible=false})}
+ tl.forEach((l,i)=>l.intensity=1.1+Math.sin(t*11+i*2)*.15)}
+/* HUD + flow */
+const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const dn=['E','SE','S','SW','W','NW','N','NE'];
+function hud(){$('lv').textContent='Lv '+curL+' · '+tier(curL);$('hp').textContent='❤️'.repeat(Math.max(0,S.hp))+'🖤'.repeat(3-Math.max(0,S.hp));$('ks').textContent='🗝 '+(S.key?1:0)+'/1';
+ $('tm').textContent='⏱ '+(save.challenge?fmt(G.par*1.6-S.time):fmt(S.time));$('gd').textContent='🪙 '+save.gold;$('mv').textContent='👣 '+S.moves;$('hb').textContent='💡 '+S.hints;
+ $('obj').textContent=S.hintT>0?hintText:S.key?'Key found! Reach the golden gate 🚪':curL==1&&S.moves<4?'Drag your finger anywhere — the dwarf follows!':'Find the hidden key 🗝 · push cracked walls for secrets'}
+$('hb').onclick=()=>{if(S.paused||S.done)return;if(S.hints<=0)return toast('No hints left');S.hints--;const tx=S.key?G.gate[0]*T:G.key.x,tz=S.key?G.gate[1]*T:G.key.z,a=Math.atan2(tz-S.pz,tx-S.px);
+ hintText='💡 The '+(S.key?'gate':'key')+' lies to the '+dn[((Math.round(a/(Math.PI/4))%8)+8)%8]+', about '+Math.round(Math.hypot(tx-S.px,tz-S.pz)/T)+' tiles away';S.hintT=9;tone(440,.3,'sine',.1)};
+function win(){S.done=true;const st=S.time<G.par*.6?3:S.time<G.par?2:1,g=10*st;save.gold+=g;save.max=Math.max(save.max,curL+1);save.level=curL+1;persist();tone(523,.2,'triangle',.15);tone(659,.2,'triangle',.15,.15);tone(784,.4,'triangle',.15,.3);
+ if(curL==1)award('first');if(!S.dmg)award('safe');if(st==3)award('fast');if(curL+1>=10)award('l10');if(curL+1>=25)award('l25');
+ card(`<h1>Level ${curL}</h1><p style="font-size:30px;margin:4px">${'⭐'.repeat(st)}${'☆'.repeat(3-st)}</p><p>Escaped in ${fmt(S.time)} · ${S.moves} steps<br>🪙 +${g} · next: ${tier(curL+1)}</p><button class="b go" data-a="next">Next Level ▶</button><button class="b" data-a="menu">Menu</button>`)}
+function end(t,m){S.done=true;tone(110,.6,'sawtooth',.15);card(`<h1>${t}</h1><p>${m}</p><button class="b go" data-a="retry">Try Again</button><button class="b" data-a="menu">Menu</button>`)}
+function card(h){$('ov').innerHTML='<div class="card">'+h+'</div>';$('ov').style.display='flex'}
+function menu(res){canResume=res;if(!res)sel=Math.min(save.level,save.max);S.paused=true;const n=Object.keys(save.ach).length;
+ card(`<h1>MAZE ESCAPE</h1><p>Drag your finger on the screen and the dwarf follows. Find the hidden 🗝, push cracked walls to open secret passages, avoid spikes, then unlock the golden gate.</p>
+ ${res?'<button class="b go" data-a="resume">Resume</button>':''}<div class="two"><button class="b" data-a="dec">◀</button><button class="b" style="flex:3">Level ${sel} · ${tier(sel)}</button><button class="b" data-a="inc">▶</button></div>
+ <button class="b ${res?'':'go'}" data-a="play">${res?'Restart':'Play'} Level ${sel}</button>
+ <div class="two"><button class="b" data-a="snd">Sound ${save.sound?'ON':'OFF'}</button><button class="b" data-a="mus">Music ${save.music?'ON':'OFF'}</button></div>
+ <button class="b" data-a="chal">⏳ Time challenge ${save.challenge?'ON':'OFF'}</button>
+ <p class="sm">🏆 ${n}/${Object.keys(ACH).length} achievements<br>${Object.entries(ACH).map(([k,v])=>(save.ach[k]?'✔ ':'○ ')+v[0]+' – '+v[1]).join('<br>')}</p>`)}
+$('ov').onclick=e=>{const a=e.target.closest('[data-a]');if(!a)return;au();const k=a.dataset.a;
+ if(k=='play'||k=='next'||k=='retry'){start(k=='next'?curL+1:k=='retry'?curL:sel)}
+ else if(k=='resume'){$('ov').style.display='none';S.paused=false}
+ else if(k=='menu'){menu(false)}
+ else{if(k=='dec')sel=Math.max(1,sel-1);if(k=='inc')sel=Math.min(save.max,sel+1);if(k=='snd')save.sound=!save.sound;if(k=='mus')save.music=!save.music;if(k=='chal')save.challenge=!save.challenge;persist();menu(canResume)}}
+function start(L){build(L);S.paused=false;save.level=L;persist();$('ov').style.display='none'}
+$('pb').onclick=()=>{if(!S.done)menu(true)};$('rb').onclick=()=>{if(!S.paused)start(curL)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!S.paused&&!S.done)menu(true)});
+const cv=$('c'),ring=$('ring');
+cv.addEventListener('pointerdown',e=>{au();if(S.paused||S.done)return;inp.on=true;inp.x=e.clientX;inp.y=e.clientY;cv.setPointerCapture(e.pointerId);ring.style.display='block';ring.style.left=e.clientX+'px';ring.style.top=e.clientY+'px'});
+cv.addEventListener('pointermove',e=>{if(!inp.on)return;inp.x=e.clientX;inp.y=e.clientY;ring.style.left=e.clientX+'px';ring.style.top=e.clientY+'px'});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,()=>{inp.on=false;ring.style.display='none'}));
+let last=performance.now();
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000);last=now;if(!S.paused&&!S.done)update(dt);anim(dt,now/1000);R3.render(scene,cam)}
+build(Math.min(save.level,save.max));menu(false);requestAnimationFrame(frame);
+</script></body></html>
