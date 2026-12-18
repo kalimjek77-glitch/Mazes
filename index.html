@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <title>AMaze</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#05060b">
+<link rel="manifest" href='data:application/manifest+json,{"name":"AMaze","short_name":"AMaze","start_url":".","display":"standalone","background_color":"#05060b","theme_color":"#e6c36a","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22%3E%3Crect width=%22128%22 height=%22128%22 rx=%2224%22 fill=%22%2305060b%22/%3E%3Ctext x=%2264%22 y=%2286%22 font-family=%22Georgia,serif%22 font-size=%2264%22 font-weight=%22bold%22 fill=%22%23e6c36a%22 text-anchor=%22middle%22%3EA%3C/text%3E%3C/svg%3E","sizes":"128x128","type":"image/svg+xml"}]}'>
 <style>
 :root{--gold:#e6c36a;--ink:#f3e9d2;--panel:rgba(14,11,8,.9);--line:rgba(230,195,106,.4);color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -40,6 +42,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05060b;color:var(--in
 #weaponUI{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--gold);border-radius:12px;padding:5px 13px;font-size:12px;z-index:2;display:none;pointer-events:none;white-space:nowrap}
 #shopBtn{position:fixed;top:calc(68px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:38px;height:38px;border-radius:50%;background:var(--panel);border:1px solid var(--gold);z-index:3;pointer-events:auto;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:19px;padding:0}
 #shopBtn:active{background:#3a2d12}
+#installBtn{position:fixed;top:calc(68px + env(safe-area-inset-top,0px));right:10px;height:38px;border-radius:19px;background:var(--panel);border:1px solid var(--gold);z-index:3;pointer-events:auto;cursor:pointer;display:none;align-items:center;gap:6px;padding:0 14px;color:var(--ink);font:inherit;font-size:13px}
+#installBtn:active{background:#3a2d12}
 #charGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
 #charGrid .cb{padding:6px 4px;font-size:11px;min-height:96px;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:10px;background:var(--panel);border:1px solid var(--line);cursor:pointer;pointer-events:auto}
 #charGrid .cb.sel{background:#3a2d12;border-color:var(--gold)}
@@ -59,6 +63,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05060b;color:var(--in
 <canvas id="mm"></canvas>
 <div id="daynight">☀️</div>
 <button id="shopBtn" title="Shop">🛒</button>
+<button id="installBtn" title="Install">⬇ Install</button>
 <div id="weaponUI"></div>
 <div class="bar" id="bot">
 <div class="row" id="obj"></div>
@@ -69,16 +74,51 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05060b;color:var(--in
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
+/* ===================== INDEXEDDB LOCAL DATABASE ===================== */
+const DB_NAME='amazeEscapeDB',DB_VER=1,STORE='save';
+let dbReady=null;
+function openDB(){
+if(dbReady)return dbReady;
+dbReady=new Promise((res,rej)=>{
+ if(!('indexedDB' in window)){rej('no-indexeddb');return}
+ const rq=indexedDB.open(DB_NAME,DB_VER);
+ rq.onupgradeneeded=()=>{const db=rq.result;if(!db.objectStoreNames.contains(STORE))db.createObjectStore(STORE,{keyPath:'id'})};
+ rq.onsuccess=()=>res(rq.result);
+ rq.onerror=()=>rej(rq.error);
+});
+return dbReady;
+}
+function idbGet(key){
+return openDB().then(db=>new Promise((res,rej)=>{
+ const tx=db.transaction(STORE,'readonly'),rq=tx.objectStore(STORE).get(key);
+ rq.onsuccess=()=>res(rq.result?rq.result.value:null);
+ rq.onerror=()=>rej(rq.error);
+}));
+}
+function idbSet(key,value){
+return openDB().then(db=>new Promise((res,rej)=>{
+ const tx=db.transaction(STORE,'readwrite'),rq=tx.objectStore(STORE).put({id:key,value:value});
+ rq.onsuccess=()=>res(true);
+ rq.onerror=()=>rej(rq.error);
+}));
+}
 const T=2,WH=1.9,R=.4,SPD=4.6,$=id=>document.getElementById(id),DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
 
-// ===== SAVE =====
-let save=(()=>{try{const s=JSON.parse(localStorage.getItem('amazeEscape4'));if(s&&s.v===5)return s}catch(e){}
-return{v:5,level:1,max:1,gold:0,chests:0,salt:1+Math.floor(Math.random()*9e5),ach:{},secrets:0,sound:true,music:false,challenge:false,dayMode:true,char:'dwarf',owned:{dwarf:1},kills:0}})();
-const persist=()=>{try{localStorage.setItem('amazeEscape4',JSON.stringify(save))}catch(e){}};
+// ===== SAVE STATE (loaded from IndexedDB) =====
+let save={v:5,level:1,max:1,gold:0,chests:0,salt:1+Math.floor(Math.random()*9e5),ach:{},secrets:0,sound:true,music:false,challenge:false,dayMode:true,char:'dwarf',owned:{dwarf:1},kills:0};
+let saveReady=false;
+function loadSave(){
+return idbGet('amazeEscape4').then(s=>{
+ if(s&&s.v===5){save=s;if(!save.owned)save.owned={dwarf:1};if(!save.ach)save.ach={};}
+ else{save.salt=1+Math.floor(Math.random()*9e5);idbSet('amazeEscape4',save);}
+ saveReady=true;return save;
+}).catch(()=>{saveReady=true;return save});
+}
+const persist=()=>{if(saveReady)idbSet('amazeEscape4',save).catch(()=>{})};
 const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
 const tier=L=>L<=10?'Easy':L<=25?'Medium':L<=50?'Hard':L<=75?'Very Hard':'Extreme';
 
-// ===== CHARACTERS with UNIQUE ABILITIES =====
+// ===== CHARACTERS =====
 const CHARS={
 dwarf:{name:'Dwarf',cost:0,ability:'Sturdy',abDesc:'+1 max life',skin:0xe2aa80,hair:0xb0662a,shirt:0x8a5a2b,pants:0x3b2512,hat:0x5a3a1a,hatT:'cone',beard:1,scale:1.0,lifeMax:4,speed:1},
 boy:{name:'Young Boy',cost:0,ability:'Quick',abDesc:'+15% speed',skin:0xe8b98a,hair:0x4a3a22,shirt:0x3a6a9a,pants:0x2a2a3a,hat:null,beard:0,scale:0.88,lifeMax:3,speed:1.15},
@@ -93,7 +133,7 @@ robot:{name:'Robot',cost:500,ability:'Armored',abDesc:'+1 shield, bomb',skin:0x8
 };
 const CHAR_ORDER=['dwarf','boy','girl','uncle','auntie','grandpa','grandma','coolkid','monkey','robot'];
 
-// ===== PORTRAIT GENERATOR =====
+// ===== PORTRAITS =====
 function makePortrait(id,size=128){
 const C=CHARS[id],cv=document.createElement('canvas');cv.width=cv.height=size;const x=cv.getContext('2d');
 const s=size/128;
@@ -434,10 +474,21 @@ cv.addEventListener('pointerdown',e=>{au();if(S.paused||S.done)return;if(S.weapo
 cv.addEventListener('pointermove',e=>{if(!inp.on)return;inp.x=e.clientX;inp.y=e.clientY;ring.style.left=e.clientX+'px';ring.style.top=e.clientY+'px'});
 ['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,()=>{inp.on=false;ring.style.display='none'}));
 
+/* ===================== PWA INSTALL BUTTON ===================== */
+let deferredPrompt=null;
+const installBtn=$('installBtn');
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;installBtn.style.display='flex'});
+installBtn.addEventListener('click',()=>{
+if(!deferredPrompt){toast('Install: use browser menu → Add to Home Screen');return}
+deferredPrompt.prompt();
+deferredPrompt.userChoice.then(()=>{deferredPrompt=null;installBtn.style.display='none'});
+});
+window.addEventListener('appinstalled',()=>{installBtn.style.display='none';toast('AMaze installed!')});
+
 // ===== LOADING =====
 let loadPct=0;const loadFill=$('loadFill'),loadPctEl=$('loadPct'),loadScreen=$('load');
 function advanceLoad(){loadPct+=2+Math.random()*5;if(loadPct>100)loadPct=100;loadFill.style.width=loadPct+'%';loadPctEl.textContent=Math.floor(loadPct)+'%';
-if(loadPct<100){setTimeout(advanceLoad,200)}else{loadScreen.style.opacity='0';setTimeout(()=>{loadScreen.style.display='none';build(Math.min(save.level,save.max));menu(false)},800)}}
+if(loadPct<100){setTimeout(advanceLoad,200)}else{loadScreen.style.opacity='0';setTimeout(()=>{loadScreen.style.display='none';loadSave().then(()=>{buildChar(save.char);build(Math.min(save.level,save.max));menu(false);});},800)}}
 
 // ===== MAIN LOOP =====
 let last=performance.now();
